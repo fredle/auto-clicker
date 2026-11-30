@@ -64,7 +64,7 @@ Stored locally in %LOCALAPPDATA%\AutoClicker: your settings (hotkey, click and k
 
 Network calls: only an update check against GitHub Releases, about once a day, which can be switched off with the "Automatically update" option. No telemetry, no analytics, no accounts, no advertising. The app does not read the screen, record mouse movement or log keystrokes; it only sends the clicks and keys you set up.
 
-Feedback: the "What would make this better?" link in the window lets you send the developer a short note. Only the note, the app's name and version, and the platform are sent, to the developer's server at feedback.leatham.net, and only when you press Send. No name, email address or device identifier is sent, and the server does not keep IP addresses. Notes are used only to improve the app and are never shared or sold.
+Feedback: the "What would make this better?" link in the window lets you send the developer a short note. Only the note, the app's name and version, and the platform are sent, to the developer's server at feedback.highbough.org, and only when you press Send. No name, email address or device identifier is sent, and the server does not keep IP addresses. Notes are used only to improve the app and are never shared or sold.
 
 ## Screenshot ideas
 
