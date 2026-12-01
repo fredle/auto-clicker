@@ -570,7 +570,7 @@ impl App {
             (Phase::Ready, _) => fill(t.ready_detail, &[("timing", &describe_timing(cfg)), ("hk", hk)]),
             (Phase::Waiting, _) => fill(t.press_cancel, &[("hk", hk)]),
             (Phase::Running, _) => match describe_limit(cfg) {
-                Some(limit) => fill(t.limit_stop, &[("limit", &limit), ("hk", hk)]),
+                Some(limit) => fill(t.limit_stop, &[("limit", limit.trim_end_matches('.')), ("hk", hk)]),
                 None => fill(t.runs_until_press, &[("hk", hk)]),
             },
             (Phase::Done(Reason::CountReached), _) => fill(t.reached_limit, &[("hk", hk)]),
@@ -671,18 +671,35 @@ impl App {
                     }
                 });
                 if cfg.use_point {
+                    let text = if picking { t.picking } else { t.pick_on_screen };
+                    let button_w = ui.painter().layout_no_wrap(text.to_owned(), theme::body(), p.text).size().x + 44.0;
+                    let mut on_own_row = false;
                     theme::row(ui, t.point, p, |ui| {
                         theme::unit_label(ui, "x", p);
                         theme::number(ui, &mut cfg.x, -100_000..=100_000, 1.0, "", p);
                         theme::unit_label(ui, "y", p);
                         theme::number(ui, &mut cfg.y, -100_000..=100_000, 1.0, "", p);
-                        ui.add_enabled_ui(!picking, |ui| {
-                            let text = if picking { t.picking } else { t.pick_on_screen };
-                            if theme::icon_text_button(ui, Icon::Crosshair, text, p).clicked() {
-                                pick = true;
-                            }
-                        });
+                        // A long translation gets its own line instead of
+                        // pushing the card wider than the window.
+                        if ui.available_width() >= button_w + ui.spacing().item_spacing.x {
+                            ui.add_enabled_ui(!picking, |ui| {
+                                if theme::icon_text_button(ui, Icon::Crosshair, text, p).clicked() {
+                                    pick = true;
+                                }
+                            });
+                        } else {
+                            on_own_row = true;
+                        }
                     });
+                    if on_own_row {
+                        theme::row(ui, "", p, |ui| {
+                            ui.add_enabled_ui(!picking, |ui| {
+                                if theme::icon_text_button(ui, Icon::Crosshair, text, p).clicked() {
+                                    pick = true;
+                                }
+                            });
+                        });
+                    }
                 }
             });
         });
@@ -727,7 +744,7 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let at = usize::from(cfg.rate_per_second);
-                    if let Some(i) = theme::choice(ui, egui::Id::new("unit"), &[t.u_ms, t.per_second_choice], at, 170.0, p) {
+                    if let Some(i) = theme::choice(ui, egui::Id::new("unit"), &[t.u_ms, t.per_second_choice], at, ui.available_width().min(200.0).max(170.0), p) {
                         cfg.rate_per_second = i == 1;
                     }
                 });
@@ -861,7 +878,8 @@ impl App {
                 ui.horizontal(|ui| {
                     theme::badge(ui, i + 1, p);
                     let is_key = matches!(step.action, StepAction::Key { .. });
-                    if let Some(k) = theme::choice(ui, egui::Id::new(("kind", i)), &[t.click, t.key], usize::from(is_key), 124.0, p) {
+                    let kind_w = theme::choice_width(ui, &[t.click, t.key], 124.0);
+                    if let Some(k) = theme::choice(ui, egui::Id::new(("kind", i)), &[t.click, t.key], usize::from(is_key), kind_w, p) {
                         step.action = if k == 1 {
                             StepAction::Key { vk: keys::VK_SPACE }
                         } else {
@@ -871,7 +889,7 @@ impl App {
                     match &mut step.action {
                         StepAction::Click { button, double, .. } => {
                             egui::ComboBox::from_id_salt(("button", i))
-                                .width(84.0)
+                                .width(78.0)
                                 .selected_text(button.label())
                                 .show_ui(ui, |ui| {
                                     for b in [Button::Left, Button::Right, Button::Middle] {
@@ -883,6 +901,7 @@ impl App {
                         StepAction::Key { vk } => key_picker(ui, ("step_key", i), vk),
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         if theme::icon_button(ui, Icon::Close, p).on_hover_text(t.remove_step).clicked() {
                             remove = Some(i);
                         }
@@ -1055,8 +1074,10 @@ impl App {
         theme::card_ui(ui, p, |ui| {
             ui.label(theme::card_title(t.save_current, p));
             ui.horizontal(|ui| {
+                let button_w = ui.painter().layout_no_wrap(t.save_profile.to_owned(), theme::body(), p.text).size().x + 44.0;
+                let button_w = button_w.max(140.0 - ui.spacing().item_spacing.x);
                 ui.add_sized(
-                    [ui.available_width() - 140.0, theme::CONTROL_HEIGHT],
+                    [(ui.available_width() - button_w - ui.spacing().item_spacing.x).max(80.0), theme::CONTROL_HEIGHT],
                     egui::TextEdit::singleline(&mut self.profile_name)
                         .hint_text(t.name_hint)
                         .vertical_align(egui::Align::Center),
@@ -1108,6 +1129,7 @@ impl App {
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         if theme::icon_button(ui, Icon::Close, p).on_hover_text(t.delete_profile).clicked() {
                             delete = Some(i);
                         }
