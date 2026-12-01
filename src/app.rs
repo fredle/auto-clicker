@@ -3,6 +3,7 @@
 //! the auto-update toggle and version is required on every factory app.
 
 use crate::control::{self, GLOBAL_ID, Shared};
+use crate::i18n::{self, Lang, fill};
 use crate::engine::{self, Button, Config, Mode, Reason, Runner, Step, StepAction};
 use crate::keys::{self, Hotkey, MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 use crate::profiles::{self, Profile};
@@ -72,12 +73,17 @@ enum Tab {
     Settings,
 }
 
-const TABS: [(Tab, &str); 4] = [
-    (Tab::Clicker, "Clicker"),
-    (Tab::Sequence, "Sequence"),
-    (Tab::Profiles, "Profiles"),
-    (Tab::Settings, "Settings"),
-];
+const TABS: [Tab; 4] = [Tab::Clicker, Tab::Sequence, Tab::Profiles, Tab::Settings];
+
+fn tab_label(tab: Tab) -> &'static str {
+    let t = i18n::t();
+    match tab {
+        Tab::Clicker => t.tab_clicker,
+        Tab::Sequence => t.tab_sequence,
+        Tab::Profiles => t.tab_profiles,
+        Tab::Settings => t.tab_settings,
+    }
+}
 
 /// Which hotkey the next key press should rebind.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,6 +118,7 @@ struct RunView {
 
 pub struct App {
     settings: crate::settings::Settings,
+    lang: Lang,
     version: String,
     /// "What would make this better?" (src/feedback.rs).
     feedback: crate::feedback::Feedback,
@@ -141,7 +148,9 @@ pub struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, settings: crate::settings::Settings, args: &[String]) -> Self {
         let ctx = cc.egui_ctx.clone();
-        theme::install_fonts(&ctx);
+        let lang = settings.language.unwrap_or_else(Lang::system);
+        i18n::set_current(lang);
+        theme::install_fonts(&ctx, &[lang, Lang::system()]);
         theme::apply(&ctx);
         if let Some(t) = shots::theme_from_args(args) {
             ctx.set_theme(t);
@@ -180,7 +189,12 @@ impl App {
         Self {
             // Screenshots show the release version, not this build's "(dev)".
             version: if live { crate::update::current_version() } else { env!("CARGO_PKG_VERSION").to_owned() },
-            feedback: Default::default(),
+            lang,
+            feedback: {
+                let mut f = crate::feedback::Feedback::default();
+                f.set_texts(lang.feedback_texts());
+                f
+            },
             key_input: settings.license_key.clone(),
             settings,
             config,
@@ -201,6 +215,19 @@ impl App {
             shots,
             demo: None,
         }
+    }
+
+    fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.feedback.set_texts(lang.feedback_texts());
+        self.lang = lang;
+        i18n::set_current(lang);
+        self.message = None;
+        theme::install_fonts(ctx, &[lang, Lang::system()]);
+        if self.live() {
+            winsys::set_tray_running(self.shared.runner.is_running());
+        }
+        self.settings.language = Some(lang);
+        self.save_settings();
     }
 
     fn licensed(&self) -> bool {
@@ -434,10 +461,7 @@ impl App {
             }
             let hk = Hotkey { mods, vk };
             if !hk.is_acceptable() {
-                self.message = Some(format!(
-                    "{} on its own would stop that key working everywhere. Add Ctrl or Alt, or use a function key.",
-                    hk.label()
-                ));
+                self.message = Some(fill(i18n::t().hotkey_alone, &[("key", &hk.label())]));
                 continue;
             }
             match which {
@@ -508,53 +532,52 @@ impl App {
             return Some(e);
         }
         if self.live() && winsys::failed_hotkeys().contains(&GLOBAL_ID) {
-            return Some(format!(
-                "{} is already used by another program. Choose a different hotkey in Settings.",
-                self.settings.hotkey.label()
-            ));
+            return Some(fill(i18n::t().hotkey_taken, &[("key", &self.settings.hotkey.label())]));
         }
         None
     }
 
     /// Status, the run's numbers and the one main button, at the top.
     fn run_card(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let view = self.run_view();
         let hk = self.settings.hotkey.label();
+        let hk = hk.as_str();
         let cfg = &self.config;
         let n = view.count;
-        let noun = count_noun(cfg, n);
         let active = matches!(view.phase, Phase::Waiting | Phase::Running);
         let problem = if active { None } else { self.problem() };
         let (pill, fg, bg) = match (view.phase, &problem) {
-            (_, Some(_)) => ("Can't start", p.error, p.error_soft),
-            (Phase::Ready, _) => ("Ready", p.muted, p.track),
-            (Phase::Waiting, _) => ("Starting soon", p.warn, p.warn_soft),
-            (Phase::Running, _) => ("Running", p.success, p.success_soft),
-            (Phase::Done(Reason::Manual), _) => ("Stopped", p.muted, p.track),
-            (Phase::Done(_), _) => ("Done", p.accent_text, p.accent_soft),
+            (_, Some(_)) => (t.pill_cant_start, p.error, p.error_soft),
+            (Phase::Ready, _) => (t.pill_ready, p.muted, p.track),
+            (Phase::Waiting, _) => (t.pill_starting, p.warn, p.warn_soft),
+            (Phase::Running, _) => (t.pill_running, p.success, p.success_soft),
+            (Phase::Done(Reason::Manual), _) => (t.pill_stopped, p.muted, p.track),
+            (Phase::Done(_), _) => (t.pill_done, p.accent_text, p.accent_soft),
         };
         let title = match view.phase {
             Phase::Ready => describe_action(cfg),
-            Phase::Waiting => "Waiting for the start delay".to_string(),
-            Phase::Running => format!("{} {noun}", group_digits(n)),
-            Phase::Done(Reason::TimeLimit) => {
-                format!("Stopped after {}", describe_secs(cfg.stop_after_secs.unwrap_or(0)))
-            }
-            Phase::Done(_) => format!("Stopped after {} {noun}", group_digits(n)),
+            Phase::Waiting => t.waiting_delay.to_string(),
+            Phase::Running => count_phrase(cfg, n),
+            Phase::Done(Reason::TimeLimit) => fill(
+                t.stopped_after,
+                &[("what", &describe_secs(cfg.stop_after_secs.unwrap_or(0)))],
+            ),
+            Phase::Done(_) => fill(t.stopped_after, &[("what", &count_phrase(cfg, n))]),
         };
         let detail = match (view.phase, &problem) {
             (_, Some(e)) => e.clone(),
-            (Phase::Ready, _) => format!("{}. Press {hk} to start.", describe_timing(cfg)),
-            (Phase::Waiting, _) => format!("Press {hk} to cancel."),
+            (Phase::Ready, _) => fill(t.ready_detail, &[("timing", &describe_timing(cfg)), ("hk", hk)]),
+            (Phase::Waiting, _) => fill(t.press_cancel, &[("hk", hk)]),
             (Phase::Running, _) => match describe_limit(cfg) {
-                Some(limit) => format!("{limit}. Press {hk} to stop."),
-                None => format!("Runs until you press {hk}."),
+                Some(limit) => fill(t.limit_stop, &[("limit", &limit), ("hk", hk)]),
+                None => fill(t.runs_until_press, &[("hk", hk)]),
             },
-            (Phase::Done(Reason::CountReached), _) => format!("Reached the limit. Press {hk} to run it again."),
+            (Phase::Done(Reason::CountReached), _) => fill(t.reached_limit, &[("hk", hk)]),
             (Phase::Done(Reason::TimeLimit), _) => {
-                format!("{} {noun} in the time limit. Press {hk} to run it again.", group_digits(n))
+                fill(t.time_limit_detail, &[("what", &count_phrase(cfg, n)), ("hk", hk)])
             }
-            (Phase::Done(_), _) => format!("Press {hk} to start again."),
+            (Phase::Done(_), _) => fill(t.press_again, &[("hk", hk)]),
         };
         let detail_color = if problem.is_some() { p.error } else { p.muted };
         let bar: Option<Option<f32>> = match view.phase {
@@ -606,10 +629,10 @@ impl App {
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: Palette) {
-        let labels: Vec<&str> = TABS.iter().map(|(_, l)| *l).collect();
-        let selected = TABS.iter().position(|(t, _)| *t == self.tab).unwrap_or(0);
+        let labels: Vec<&str> = TABS.iter().map(|tab| tab_label(*tab)).collect();
+        let selected = TABS.iter().position(|tab| *tab == self.tab).unwrap_or(0);
         if let Some(i) = theme::tabs(ui, &labels, selected, p) {
-            self.tab = TABS[i].0;
+            self.tab = TABS[i];
             match self.tab {
                 Tab::Clicker => self.config.mode = Mode::Single,
                 Tab::Sequence => self.config.mode = Mode::Sequence,
@@ -619,41 +642,42 @@ impl App {
     }
 
     fn clicker_tab(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let picking = self.picking.is_some();
         let mut pick = false;
         let cfg = &mut self.config;
         theme::card_ui(ui, p, |ui| {
-            theme::checkbox(ui, &mut cfg.click_enabled, theme::card_title("Click the mouse", p));
+            theme::checkbox(ui, &mut cfg.click_enabled, theme::card_title(t.click_the_mouse, p));
             ui.add_enabled_ui(cfg.click_enabled, |ui| {
                 let w = ui.available_width() - theme::LABEL_WIDTH - 8.0;
-                theme::row(ui, "Button", p, |ui| {
+                theme::row(ui, t.button, p, |ui| {
                     let buttons = [Button::Left, Button::Right, Button::Middle];
                     let at = buttons.iter().position(|b| *b == cfg.button).unwrap_or(0);
-                    if let Some(i) = theme::choice(ui, egui::Id::new("button"), &["Left", "Right", "Middle"], at, w, p) {
+                    if let Some(i) = theme::choice(ui, egui::Id::new("button"), &[t.left, t.right, t.middle], at, w, p) {
                         cfg.button = buttons[i];
                     }
                 });
-                theme::row(ui, "Click", p, |ui| {
+                theme::row(ui, t.click, p, |ui| {
                     let at = usize::from(cfg.double_click);
-                    if let Some(i) = theme::choice(ui, egui::Id::new("double"), &["Single", "Double"], at, w, p) {
+                    if let Some(i) = theme::choice(ui, egui::Id::new("double"), &[t.single, t.double], at, w, p) {
                         cfg.double_click = i == 1;
                     }
                 });
-                theme::row(ui, "Where", p, |ui| {
+                theme::row(ui, t.where_, p, |ui| {
                     let at = usize::from(cfg.use_point);
-                    let labels = ["At the cursor", "At a fixed point"];
+                    let labels = [t.at_cursor, t.at_point];
                     if let Some(i) = theme::choice(ui, egui::Id::new("where"), &labels, at, w, p) {
                         cfg.use_point = i == 1;
                     }
                 });
                 if cfg.use_point {
-                    theme::row(ui, "Point", p, |ui| {
+                    theme::row(ui, t.point, p, |ui| {
                         theme::unit_label(ui, "x", p);
                         theme::number(ui, &mut cfg.x, -100_000..=100_000, 1.0, "", p);
                         theme::unit_label(ui, "y", p);
                         theme::number(ui, &mut cfg.y, -100_000..=100_000, 1.0, "", p);
                         ui.add_enabled_ui(!picking, |ui| {
-                            let text = if picking { "Picking..." } else { "Pick on screen" };
+                            let text = if picking { t.picking } else { t.pick_on_screen };
                             if theme::icon_text_button(ui, Icon::Crosshair, text, p).clicked() {
                                 pick = true;
                             }
@@ -664,46 +688,46 @@ impl App {
         });
 
         theme::card_ui(ui, p, |ui| {
-            theme::checkbox(ui, &mut cfg.key_enabled, theme::card_title("Press a key", p));
+            theme::checkbox(ui, &mut cfg.key_enabled, theme::card_title(t.press_a_key, p));
             ui.add_enabled_ui(cfg.key_enabled, |ui| {
-                theme::row(ui, "Key", p, |ui| {
+                theme::row(ui, t.key, p, |ui| {
                     key_picker(ui, "single_key", &mut cfg.key);
                     let w = ui.available_width();
                     let at = usize::from(cfg.key_hold);
-                    if let Some(i) = theme::choice(ui, egui::Id::new("hold"), &["Tap it", "Hold it down"], at, w, p) {
+                    if let Some(i) = theme::choice(ui, egui::Id::new("hold"), &[t.tap_it, t.hold_it], at, w, p) {
                         cfg.key_hold = i == 1;
                     }
                 });
                 if cfg.key_hold {
-                    theme::note(ui, "The key stays down until the run stops.", p);
+                    theme::note(ui, t.hold_note, p);
                 }
             });
         });
 
         let hint = if cfg.rate_per_second {
-            format!("One every {}", describe_interval(cfg.interval_ms))
+            fill(t.one_every, &[("interval", &describe_interval(cfg.interval_ms))])
         } else {
             describe_rate(cfg.interval_ms)
         };
         theme::card_ui(ui, p, |ui| {
             ui.horizontal(|ui| {
-                ui.label(theme::card_title("Speed", p));
+                ui.label(theme::card_title(t.speed, p));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     theme::note(ui, &hint, p);
                 });
             });
-            theme::row(ui, if cfg.rate_per_second { "Rate" } else { "Interval" }, p, |ui| {
+            theme::row(ui, if cfg.rate_per_second { t.rate } else { t.interval }, p, |ui| {
                 if cfg.rate_per_second {
                     let mut cps = engine::ms_to_cps(cfg.interval_ms);
-                    if theme::number(ui, &mut cps, 0.01..=1000.0, 0.1, "per second", p).changed() {
+                    if theme::number(ui, &mut cps, 0.01..=1000.0, 0.1, t.per_second_unit, p).changed() {
                         cfg.interval_ms = engine::cps_to_ms(cps);
                     }
                 } else {
-                    theme::number(ui, &mut cfg.interval_ms, 1..=3_600_000, 1.0, "ms", p);
+                    theme::number(ui, &mut cfg.interval_ms, 1..=3_600_000, 1.0, t.u_ms, p);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let at = usize::from(cfg.rate_per_second);
-                    if let Some(i) = theme::choice(ui, egui::Id::new("unit"), &["ms", "Per second"], at, 160.0, p) {
+                    if let Some(i) = theme::choice(ui, egui::Id::new("unit"), &[t.u_ms, t.per_second_choice], at, 170.0, p) {
                         cfg.rate_per_second = i == 1;
                     }
                 });
@@ -718,11 +742,12 @@ impl App {
     /// Start delay, stop conditions and random variation, shared by both
     /// modes and folded away until wanted.
     fn more_options(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let summary = describe_options(&self.config, &self.settings.hotkey.label());
         let mut open = self.more_open;
         let cfg = &mut self.config;
         theme::card_ui(ui, p, |ui| {
-            if theme::disclosure(ui, "More options", &summary, open, p).clicked() {
+            if theme::disclosure(ui, t.more_options, &summary, open, p).clicked() {
                 open = !open;
             }
             if !open {
@@ -741,15 +766,15 @@ impl App {
                     },
                 );
             };
-            theme::row(ui, "Start delay", p, |ui| {
+            theme::row(ui, t.start_delay, p, |ui| {
                 lead(ui, &mut |_| {});
                 let mut secs = cfg.start_delay_ms as f64 / 1000.0;
-                if theme::number(ui, &mut secs, 0.0..=3600.0, 0.1, "seconds", p).changed() {
+                if theme::number(ui, &mut secs, 0.0..=3600.0, 0.1, t.seconds, p).changed() {
                     cfg.start_delay_ms = (secs * 1000.0).round() as u32;
                 }
             });
-            let noun = count_noun(cfg, 2);
-            theme::row(ui, "Stop after", p, |ui| {
+            let noun = count_unit(cfg);
+            theme::row(ui, t.stop_after, p, |ui| {
                 let mut on = cfg.stop_after_clicks.is_some();
                 let mut n = cfg.stop_after_clicks.unwrap_or(100);
                 lead(ui, &mut |ui| {
@@ -760,30 +785,31 @@ impl App {
                 });
                 cfg.stop_after_clicks = on.then_some(n);
             });
-            theme::row(ui, "Time limit", p, |ui| {
+            theme::row(ui, t.time_limit, p, |ui| {
                 let mut on = cfg.stop_after_secs.is_some();
                 let mut n = cfg.stop_after_secs.unwrap_or(60);
                 lead(ui, &mut |ui| {
                     theme::checkbox(ui, &mut on, "");
                 });
                 ui.add_enabled_ui(on, |ui| {
-                    theme::number(ui, &mut n, 1..=86_400u32, 1.0, "seconds", p);
+                    theme::number(ui, &mut n, 1..=86_400u32, 1.0, t.seconds, p);
                 });
                 cfg.stop_after_secs = on.then_some(n);
             });
-            theme::row(ui, "Vary timing", p, |ui| {
-                lead(ui, &mut |ui| theme::unit_label(ui, "up to", p));
-                theme::number(ui, &mut cfg.interval_variation_pct, 0..=100, 1.0, "% either way", p);
+            theme::row(ui, t.vary_timing, p, |ui| {
+                lead(ui, &mut |ui| theme::unit_label(ui, t.up_to, p));
+                theme::number(ui, &mut cfg.interval_variation_pct, 0..=100, 1.0, t.pct_either, p);
             });
-            theme::row(ui, "Vary position", p, |ui| {
-                lead(ui, &mut |ui| theme::unit_label(ui, "up to", p));
-                theme::number(ui, &mut cfg.position_variation_px, 0..=500, 1.0, "pixels either way", p);
+            theme::row(ui, t.vary_position, p, |ui| {
+                lead(ui, &mut |ui| theme::unit_label(ui, t.up_to, p));
+                theme::number(ui, &mut cfg.position_variation_px, 0..=500, 1.0, t.px_either, p);
             });
         });
         self.more_open = open;
     }
 
     fn sequence_tab(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let max = license::max_steps(self.licensed());
         let picking = self.picking.is_some();
         let mut pick: Option<usize> = None;
@@ -804,13 +830,13 @@ impl App {
             .unwrap_or((self.config.x, self.config.y));
         theme::card_ui(ui, p, |ui| {
             ui.horizontal(|ui| {
-                ui.label(theme::card_title("Steps", p));
+                ui.label(theme::card_title(t.steps, p));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(can_add, |ui| {
-                        if theme::icon_text_button(ui, Icon::Key, "Add a key press", p).clicked() {
+                        if theme::icon_text_button(ui, Icon::Key, t.add_key_press, p).clicked() {
                             add = Some(StepAction::Key { vk: keys::VK_SPACE });
                         }
-                        if theme::icon_text_button(ui, Icon::Cursor, "Add a click", p).clicked() {
+                        if theme::icon_text_button(ui, Icon::Cursor, t.add_click, p).clicked() {
                             add = Some(StepAction::Click {
                                 button: Button::Left,
                                 double: false,
@@ -825,7 +851,7 @@ impl App {
             if count == 0 {
                 theme::motif(ui, Motif::Sequence, p);
                 ui.vertical_centered(|ui| {
-                    theme::note(ui, "Add clicks at points and key presses. Each waits before the next.", p);
+                    theme::note(ui, t.seq_empty, p);
                 });
             }
             for (i, step) in self.config.steps.iter_mut().enumerate() {
@@ -835,7 +861,7 @@ impl App {
                 ui.horizontal(|ui| {
                     theme::badge(ui, i + 1, p);
                     let is_key = matches!(step.action, StepAction::Key { .. });
-                    if let Some(k) = theme::choice(ui, egui::Id::new(("kind", i)), &["Click", "Key"], usize::from(is_key), 112.0, p) {
+                    if let Some(k) = theme::choice(ui, egui::Id::new(("kind", i)), &[t.click, t.key], usize::from(is_key), 124.0, p) {
                         step.action = if k == 1 {
                             StepAction::Key { vk: keys::VK_SPACE }
                         } else {
@@ -852,21 +878,21 @@ impl App {
                                         ui.selectable_value(button, b, b.label());
                                     }
                                 });
-                            theme::checkbox(ui, double, "Double");
+                            theme::checkbox(ui, double, t.double);
                         }
                         StepAction::Key { vk } => key_picker(ui, ("step_key", i), vk),
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::icon_button(ui, Icon::Close, p).on_hover_text("Remove this step").clicked() {
+                        if theme::icon_button(ui, Icon::Close, p).on_hover_text(t.remove_step).clicked() {
                             remove = Some(i);
                         }
                         ui.add_enabled_ui(i + 1 < count, |ui| {
-                            if theme::icon_button(ui, Icon::Down, p).on_hover_text("Move down").clicked() {
+                            if theme::icon_button(ui, Icon::Down, p).on_hover_text(t.move_down).clicked() {
                                 swap = Some((i, i + 1));
                             }
                         });
                         ui.add_enabled_ui(i > 0, |ui| {
-                            if theme::icon_button(ui, Icon::Up, p).on_hover_text("Move up").clicked() {
+                            if theme::icon_button(ui, Icon::Up, p).on_hover_text(t.move_up).clicked() {
                                 swap = Some((i, i - 1));
                             }
                         });
@@ -880,27 +906,27 @@ impl App {
                         theme::unit_label(ui, "y", p);
                         theme::number(ui, y, -100_000..=100_000, 1.0, "", p);
                         ui.add_enabled_ui(!picking, |ui| {
-                            if theme::icon_button(ui, Icon::Crosshair, p).on_hover_text("Pick the point on screen").clicked() {
+                            if theme::icon_button(ui, Icon::Crosshair, p).on_hover_text(t.pick_point_tip).clicked() {
                                 pick = Some(i);
                             }
                         });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        theme::unit_label(ui, "ms", p);
+                        theme::unit_label(ui, t.u_ms, p);
                         ui.add_sized(
                             [theme::NUMBER_WIDTH, theme::CONTROL_HEIGHT],
                             egui::DragValue::new(&mut step.delay_ms).range(0..=3_600_000).speed(5.0),
                         );
-                        theme::unit_label(ui, "then wait", p);
+                        theme::unit_label(ui, t.then_wait, p);
                     });
                 });
             }
             if count > 0 {
                 theme::rule(ui, p);
-                theme::note(ui, "The steps run in order, then start again from step 1.", p);
+                theme::note(ui, t.seq_note, p);
             }
             if !can_add {
-                theme::note(ui, &format!("The free version allows up to {max} steps."), p);
+                theme::note(ui, &fill(t.free_steps, &[("n", &max.to_string())]), p);
             }
         });
         if let Some(i) = remove {
@@ -919,31 +945,32 @@ impl App {
     }
 
     fn settings_tab(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let capturing = self.capture == Some(Capture::Global);
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("Start and stop", p));
-            theme::row(ui, "Hotkey", p, |ui| {
-                let text = if capturing { "Press a key".to_string() } else { self.settings.hotkey.label() };
+            ui.label(theme::card_title(t.start_and_stop, p));
+            theme::row(ui, t.hotkey, p, |ui| {
+                let text = if capturing { t.press_a_key.to_string() } else { self.settings.hotkey.label() };
                 if theme::keycap(ui, &text, capturing, p)
-                    .on_hover_text("Click, then press the new key or combination. Esc cancels.")
+                    .on_hover_text(t.hotkey_tip)
                     .clicked()
                 {
                     self.capture = if capturing { None } else { Some(Capture::Global) };
                     self.message = None;
                 }
                 if self.settings.hotkey != keys::DEFAULT_HOTKEY
-                    && theme::link(ui, &format!("Reset to {}", keys::DEFAULT_HOTKEY.label()), p).clicked()
+                    && theme::link(ui, &fill(t.reset_to, &[("key", &keys::DEFAULT_HOTKEY.label())]), p).clicked()
                 {
                     self.settings.hotkey = keys::DEFAULT_HOTKEY;
                     self.save_settings();
                 }
             });
-            theme::note(ui, "Works in any app, even while this window is minimised.", p);
+            theme::note(ui, t.works_anywhere, p);
         });
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("Window", p));
+            ui.label(theme::card_title(t.window, p));
             let mut on_top = self.settings.always_on_top;
-            if theme::checkbox(ui, &mut on_top, "Keep this window on top").changed() {
+            if theme::checkbox(ui, &mut on_top, t.keep_on_top).changed() {
                 self.settings.always_on_top = on_top;
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(if on_top {
                     egui::WindowLevel::AlwaysOnTop
@@ -952,17 +979,26 @@ impl App {
                 }));
                 self.save_settings();
             }
-            theme::note(
-                ui,
-                "The tray icon by the clock turns green during a run. Click it to bring this window back.",
-                p,
-            );
+            theme::note(ui, t.tray_note, p);
+            let mut chosen = self.lang;
+            theme::row(ui, t.language, p, |ui| {
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(self.lang.name())
+                    .show_ui(ui, |ui| {
+                        for lang in Lang::ALL {
+                            ui.selectable_value(&mut chosen, lang, lang.name());
+                        }
+                    });
+            });
+            if chosen != self.lang {
+                self.set_language(chosen, ui.ctx());
+            }
         });
         theme::card_ui(ui, p, |ui| {
             theme::icon_note(
                 ui,
                 Icon::Info,
-                "Windows does not let a normal app click or type into windows that run as administrator, so this app cannot click inside them.",
+                t.admin_note,
                 p.muted,
                 p,
             );
@@ -973,26 +1009,29 @@ impl App {
     }
 
     fn license_ui(&mut self, ui: &mut egui::Ui, p: Palette) {
-        ui.label(theme::card_title("Unlock", p));
+        let t = i18n::t();
+        ui.label(theme::card_title(t.unlock, p));
         if let Some(email) = &self.licensed_email {
-            theme::note(ui, &format!("Unlocked for {email}. Thank you."), p);
+            theme::note(ui, &fill(t.unlocked_for, &[("email", email)]), p);
             return;
         }
         theme::note(
             ui,
-            &format!(
-                "Free: sequences of up to {} steps and {} saved profile. A one-off unlock removes both limits.",
-                license::FREE_STEPS,
-                license::FREE_PROFILES
+            &fill(
+                t.free_limits,
+                &[
+                    ("steps", &license::FREE_STEPS.to_string()),
+                    ("profiles", &license::FREE_PROFILES.to_string()),
+                ],
             ),
             p,
         );
         ui.horizontal(|ui| {
             ui.add_sized(
                 [ui.available_width() - 100.0, theme::CONTROL_HEIGHT],
-                egui::TextEdit::singleline(&mut self.key_input).hint_text("Licence key").vertical_align(egui::Align::Center),
+                egui::TextEdit::singleline(&mut self.key_input).hint_text(t.licence_key).vertical_align(egui::Align::Center),
             );
-            if ui.add(theme::secondary_button(p, "Unlock")).clicked() {
+            if ui.add(theme::secondary_button(p, t.unlock)).clicked() {
                 match license::verify(&self.key_input) {
                     Some(email) => {
                         self.licensed_email = Some(email);
@@ -1001,34 +1040,35 @@ impl App {
                         self.save_settings();
                         self.message = None;
                     }
-                    None => self.message = Some("That licence key is not valid. Paste the whole key from your email.".into()),
+                    None => self.message = Some(t.bad_key.into()),
                 }
             }
         });
-        if theme::link(ui, "Buy an unlock", p).clicked() {
+        if theme::link(ui, t.buy_unlock, p).clicked() {
             let _ = std::process::Command::new("explorer").arg(license::BUY_URL).spawn();
         }
     }
 
     fn profiles_tab(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         let max = license::max_profiles(self.licensed());
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("Save the current set-up", p));
+            ui.label(theme::card_title(t.save_current, p));
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [ui.available_width() - 140.0, theme::CONTROL_HEIGHT],
                     egui::TextEdit::singleline(&mut self.profile_name)
-                        .hint_text("Name, such as Farm run")
+                        .hint_text(t.name_hint)
                         .vertical_align(egui::Align::Center),
                 );
                 ui.add_enabled_ui(!self.profile_name.trim().is_empty(), |ui| {
-                    if theme::icon_text_button(ui, Icon::Plus, "Save profile", p).clicked() {
+                    if theme::icon_text_button(ui, Icon::Plus, t.save_profile, p).clicked() {
                         if profiles::upsert(&mut self.profiles, &self.profile_name, &self.config, max) {
                             self.profiles_dirty = true;
                             self.profile_name.clear();
                             self.message = None;
                         } else {
-                            self.message = Some(format!("The free version keeps up to {max} saved profile."));
+                            self.message = Some(fill(t.free_profiles, &[("n", &max.to_string())]));
                         }
                     }
                 });
@@ -1039,11 +1079,11 @@ impl App {
         let mut delete: Option<usize> = None;
         let failed = if self.live() { winsys::failed_hotkeys() } else { Vec::new() };
         theme::card_ui(ui, p, |ui| {
-            ui.label(theme::card_title("Saved profiles", p));
+            ui.label(theme::card_title(t.saved_profiles, p));
             if self.profiles.is_empty() {
                 theme::motif(ui, Motif::Profiles, p);
                 ui.vertical_centered(|ui| {
-                    theme::note(ui, "Save a set-up above to load it later, or start it with its own hotkey.", p);
+                    theme::note(ui, t.profiles_empty, p);
                 });
                 return;
             }
@@ -1068,23 +1108,23 @@ impl App {
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::icon_button(ui, Icon::Close, p).on_hover_text("Delete this profile").clicked() {
+                        if theme::icon_button(ui, Icon::Close, p).on_hover_text(t.delete_profile).clicked() {
                             delete = Some(i);
                         }
                         let capturing = self.capture == Some(Capture::Profile(i));
                         let response = match (capturing, prof.hotkey) {
-                            (true, _) => theme::keycap(ui, "Press keys", true, p),
+                            (true, _) => theme::keycap(ui, t.press_keys, true, p),
                             (false, Some(h)) => theme::keycap(ui, &h.label(), false, p),
-                            (false, None) => theme::link(ui, "Set hotkey", p),
+                            (false, None) => theme::link(ui, t.set_hotkey, p),
                         };
                         if response
-                            .on_hover_text("Click, then press a key combination. Backspace removes it, Esc cancels.")
+                            .on_hover_text(t.profile_hotkey_tip)
                             .clicked()
                         {
                             self.capture = if capturing { None } else { Some(Capture::Profile(i)) };
                             self.message = None;
                         }
-                        if ui.add(theme::secondary_button(p, "Load")).clicked() {
+                        if ui.add(theme::secondary_button(p, t.load)).clicked() {
                             load = Some(i);
                         }
                     });
@@ -1093,7 +1133,7 @@ impl App {
                     theme::icon_note(
                         ui,
                         Icon::Info,
-                        "That hotkey is already used by another program or profile. Pick another.",
+                        t.hotkey_conflict,
                         p.error,
                         p,
                     );
@@ -1101,7 +1141,7 @@ impl App {
             }
             if self.profiles.iter().any(|p| p.hotkey.is_some()) {
                 ui.add_space(2.0);
-                theme::note(ui, "A profile's hotkey loads it and starts it. Press it again to stop.", p);
+                theme::note(ui, t.profile_hotkey_note, p);
             }
         });
         if let Some(i) = load {
@@ -1119,10 +1159,11 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut egui::Ui, p: Palette) {
+        let t = i18n::t();
         ui.horizontal(|ui| {
             let mut auto_update = self.settings.auto_update;
-            if theme::checkbox(ui, &mut auto_update, egui::RichText::new("Automatically update").font(theme::small()).color(p.muted))
-                .on_hover_text("Checks for new versions about once a day and installs them in the background.")
+            if theme::checkbox(ui, &mut auto_update, egui::RichText::new(t.auto_update).font(theme::small()).color(p.muted))
+                .on_hover_text(t.auto_update_hint)
                 .changed()
             {
                 self.settings.auto_update = auto_update;
@@ -1150,144 +1191,182 @@ fn key_picker(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, vk:
         });
 }
 
+/// A number with the language's decimal mark.
+fn decimal(value: f64, places: usize) -> String {
+    format!("{value:.places$}").replace('.', i18n::t().decimal)
+}
+
 pub fn describe_rate(interval_ms: u32) -> String {
+    let t = i18n::t();
     let cps = engine::ms_to_cps(interval_ms);
     if cps >= 10.0 {
-        format!("About {:.0} per second", cps)
+        fill(t.about_per_second, &[("n", &decimal(cps, 0))])
     } else if cps >= 1.0 {
-        format!("About {:.1} per second", cps)
+        fill(t.about_per_second, &[("n", &decimal(cps, 1))])
     } else {
-        format!("One every {:.1} seconds", interval_ms as f64 / 1000.0)
+        fill(t.one_every_secs, &[("n", &decimal(interval_ms as f64 / 1000.0, 1))])
     }
 }
 
 /// An interval in the unit people would say it in: "100 ms", "1.5 s", "2 min".
 pub fn describe_interval(ms: u32) -> String {
+    let t = i18n::t();
     if ms < 1000 {
-        format!("{ms} ms")
+        format!("{ms} {}", t.u_ms)
     } else if ms >= 60_000 && ms % 60_000 == 0 {
-        format!("{} min", ms / 60_000)
+        format!("{} {}", ms / 60_000, t.u_min)
     } else {
         let s = ms as f64 / 1000.0;
-        if ms % 1000 == 0 { format!("{s:.0} s") } else { format!("{s:.1} s") }
+        let text = if ms % 1000 == 0 { decimal(s, 0) } else { decimal(s, 1) };
+        format!("{text} {}", t.u_s)
     }
 }
 
 /// Seconds as "45 s", "2 min", "1 h 30 min".
 pub fn describe_secs(s: u32) -> String {
+    let t = i18n::t();
     let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
     match (h, m, sec) {
-        (0, 0, s) => format!("{s} s"),
-        (0, m, 0) => format!("{m} min"),
-        (0, m, s) => format!("{m} min {s} s"),
-        (h, 0, _) => format!("{h} h"),
-        (h, m, _) => format!("{h} h {m} min"),
+        (0, 0, s) => format!("{s} {}", t.u_s),
+        (0, m, 0) => format!("{m} {}", t.u_min),
+        (0, m, s) => format!("{m} {} {s} {}", t.u_min, t.u_s),
+        (h, 0, _) => format!("{h} {}", t.u_h),
+        (h, m, _) => format!("{h} {} {m} {}", t.u_h, t.u_min),
     }
 }
 
-/// 1284 as "1,284".
+/// 1284 as "1,284" (or "1.284" and so on, by language).
 pub fn group_digits(n: u64) -> String {
+    let separator = i18n::t().thousands;
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
+            out.push_str(separator);
         }
         out.push(c);
     }
     out
 }
 
-/// What a run counts: clicks, key presses or steps.
-pub fn count_noun(cfg: &Config, n: u64) -> &'static str {
-    let one = n == 1;
+/// What a run counts, with the number: "1 click", "1,284 clicks", "5 steps".
+pub fn count_phrase(cfg: &Config, n: u64) -> String {
+    let t = i18n::t();
+    let (one, many) = match (cfg.mode, cfg.click_enabled) {
+        (Mode::Sequence, _) => (t.step_one, t.steps_n),
+        (Mode::Single, true) => (t.click_one, t.clicks_n),
+        (Mode::Single, false) => (t.press_one, t.presses_n),
+    };
+    if n == 1 { one.to_owned() } else { fill(many, &[("n", &group_digits(n))]) }
+}
+
+/// What a run counts, as a label after a number box: clicks, key presses or steps.
+pub fn count_unit(cfg: &Config) -> &'static str {
+    let t = i18n::t();
     match (cfg.mode, cfg.click_enabled) {
-        (Mode::Sequence, _) => if one { "step" } else { "steps" },
-        (Mode::Single, true) => if one { "click" } else { "clicks" },
-        (Mode::Single, false) => if one { "key press" } else { "key presses" },
+        (Mode::Sequence, _) => t.unit_steps,
+        (Mode::Single, true) => t.unit_clicks,
+        (Mode::Single, false) => t.unit_presses,
     }
 }
 
 /// The set-up in one plain sentence, such as "Left click every 100 ms".
 pub fn describe_setup(cfg: &Config) -> String {
+    let t = i18n::t();
     if cfg.mode == Mode::Sequence {
         return match cfg.steps.len() {
-            0 => "No steps yet".into(),
-            1 => "1 step, repeated".into(),
-            n => format!("{n} steps in a loop"),
+            0 => t.no_steps.into(),
+            1 => t.one_step_loop.into(),
+            n => fill(t.steps_loop, &[("n", &n.to_string())]),
         };
     }
-    let every = format!("every {}", describe_interval(cfg.interval_ms));
+    let interval = describe_interval(cfg.interval_ms);
     let key = keys::key_name(cfg.key);
-    let click = || click_words(cfg);
+    let click = click_words(cfg);
     match (cfg.click_enabled, cfg.key_enabled, cfg.key_hold) {
-        (false, false, _) => "Nothing to do yet".into(),
-        (true, false, _) => format!("{} {every}", click()),
-        (true, true, false) => format!("{} and press {key} {every}", click()),
-        (true, true, true) => format!("{} {every}, holding {key}", click()),
-        (false, true, false) => format!("Press {key} {every}"),
-        (false, true, true) => format!("Hold {key} down"),
+        (false, false, _) => t.nothing_yet.into(),
+        (true, false, _) => fill(t.setup_click, &[("click", &click), ("interval", &interval)]),
+        (true, true, false) => {
+            fill(t.setup_click_press, &[("click", &click), ("key", &key), ("interval", &interval)])
+        }
+        (true, true, true) => {
+            fill(t.setup_click_hold, &[("click", &click), ("interval", &interval), ("key", &key)])
+        }
+        (false, true, false) => fill(t.setup_press, &[("key", &key), ("interval", &interval)]),
+        (false, true, true) => fill(t.hold_down, &[("key", &key)]),
     }
 }
 
 fn click_words(cfg: &Config) -> String {
-    if cfg.double_click {
-        format!("Double {} click", cfg.button.label().to_lowercase())
-    } else {
-        format!("{} click", cfg.button.label())
+    let t = i18n::t();
+    match (cfg.double_click, cfg.button) {
+        (false, Button::Left) => t.click_left,
+        (false, Button::Right) => t.click_right,
+        (false, Button::Middle) => t.click_middle,
+        (true, Button::Left) => t.dclick_left,
+        (true, Button::Right) => t.dclick_right,
+        (true, Button::Middle) => t.dclick_middle,
     }
+    .to_owned()
 }
 
 /// What a run does, without the timing: "Left click and press E".
 pub fn describe_action(cfg: &Config) -> String {
+    let t = i18n::t();
     if cfg.mode == Mode::Sequence {
         return describe_setup(cfg);
     }
     let key = keys::key_name(cfg.key);
     match (cfg.click_enabled, cfg.key_enabled, cfg.key_hold) {
-        (false, false, _) => "Nothing to do yet".into(),
+        (false, false, _) => t.nothing_yet.into(),
         (true, false, _) => click_words(cfg),
-        (true, true, false) => format!("{} and press {key}", click_words(cfg)),
-        (true, true, true) => format!("{} and hold {key}", click_words(cfg)),
-        (false, true, false) => format!("Press {key}"),
-        (false, true, true) => format!("Hold {key} down"),
+        (true, true, false) => fill(t.act_click_press, &[("click", &click_words(cfg)), ("key", &key)]),
+        (true, true, true) => fill(t.act_click_hold, &[("click", &click_words(cfg)), ("key", &key)]),
+        (false, true, false) => fill(t.act_press, &[("key", &key)]),
+        (false, true, true) => fill(t.hold_down, &[("key", &key)]),
     }
 }
 
 /// Where and how often, for the ready state: "Every 100 ms at 1280, 642".
 pub fn describe_timing(cfg: &Config) -> String {
+    let t = i18n::t();
     if cfg.mode == Mode::Sequence {
-        return "Each step waits its own time".into();
+        return t.each_step_waits.into();
     }
-    let mut s = format!("Every {}", describe_interval(cfg.interval_ms));
+    let interval = describe_interval(cfg.interval_ms);
     if cfg.click_enabled && cfg.use_point {
-        s.push_str(&format!(" at {}, {}", cfg.x, cfg.y));
+        fill(
+            t.timing_at,
+            &[("interval", &interval), ("x", &cfg.x.to_string()), ("y", &cfg.y.to_string())],
+        )
+    } else {
+        fill(t.timing_every, &[("interval", &interval)])
     }
-    s
 }
 
 /// The stop condition, if there is one: "Stops after 500 clicks".
 pub fn describe_limit(cfg: &Config) -> Option<String> {
-    let count = cfg.stop_after_clicks.map(|n| format!("{} {}", group_digits(n), count_noun(cfg, n)));
+    let t = i18n::t();
+    let count = cfg.stop_after_clicks.map(|n| count_phrase(cfg, n));
     let time = cfg.stop_after_secs.map(describe_secs);
     match (count, time) {
-        (Some(c), Some(t)) => Some(format!("Stops after {c} or {t}")),
-        (Some(c), None) => Some(format!("Stops after {c}")),
-        (None, Some(t)) => Some(format!("Stops after {t}")),
+        (Some(c), Some(tm)) => Some(fill(t.stops_after_both, &[("c", &c), ("t", &tm)])),
+        (Some(w), None) | (None, Some(w)) => Some(fill(t.stops_after, &[("what", &w)])),
         (None, None) => None,
     }
 }
 
 /// The folded "More options" in one line.
 pub fn describe_options(cfg: &Config, hotkey: &str) -> String {
-    let mut parts = vec![describe_limit(cfg).unwrap_or_else(|| format!("Runs until {hotkey}"))];
+    let t = i18n::t();
+    let mut parts = vec![describe_limit(cfg).unwrap_or_else(|| fill(t.runs_until, &[("hotkey", hotkey)]))];
     if cfg.start_delay_ms > 0 {
-        parts.push(format!("{} delay", describe_interval(cfg.start_delay_ms)));
+        parts.push(fill(t.delay_word, &[("interval", &describe_interval(cfg.start_delay_ms))]));
     }
     if cfg.interval_variation_pct > 0 || cfg.position_variation_px > 0 {
-        parts.push("varied".into());
+        parts.push(t.varied.into());
     }
-    parts.join(", ")
+    parts.join(t.list_sep)
 }
 
 /// How far through its limit a run is, or `None` with no limit.
@@ -1304,13 +1383,14 @@ pub fn progress_fraction(cfg: &Config, count: u64, elapsed_secs: f64) -> Option<
 
 /// The main button's words.
 pub fn primary_label(cfg: &Config, running: bool) -> &'static str {
+    let t = i18n::t();
     match (cfg.mode, cfg.click_enabled, running) {
-        (Mode::Sequence, _, false) => "Start sequence",
-        (Mode::Sequence, _, true) => "Stop sequence",
-        (Mode::Single, true, false) => "Start clicking",
-        (Mode::Single, true, true) => "Stop clicking",
-        (Mode::Single, false, false) => "Start pressing",
-        (Mode::Single, false, true) => "Stop pressing",
+        (Mode::Sequence, _, false) => t.start_sequence,
+        (Mode::Sequence, _, true) => t.stop_sequence,
+        (Mode::Single, true, false) => t.start_clicking,
+        (Mode::Single, true, true) => t.stop_clicking,
+        (Mode::Single, false, false) => t.start_pressing,
+        (Mode::Single, false, true) => t.stop_pressing,
     }
 }
 
@@ -1484,12 +1564,13 @@ mod tests {
     fn button_and_count_words_follow_the_mode() {
         let mut cfg = Config::default();
         assert_eq!(primary_label(&cfg, false), "Start clicking");
-        assert_eq!(count_noun(&cfg, 1), "click");
+        assert_eq!(count_phrase(&cfg, 1), "1 click");
         cfg.click_enabled = false;
         assert_eq!(primary_label(&cfg, true), "Stop pressing");
-        assert_eq!(count_noun(&cfg, 3), "key presses");
+        assert_eq!(count_phrase(&cfg, 3), "3 key presses");
+        assert_eq!(count_unit(&cfg), "key presses");
         cfg.mode = Mode::Sequence;
         assert_eq!(primary_label(&cfg, false), "Start sequence");
-        assert_eq!(count_noun(&cfg, 2), "steps");
+        assert_eq!(count_phrase(&cfg, 2), "2 steps");
     }
 }

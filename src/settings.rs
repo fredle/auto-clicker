@@ -23,6 +23,9 @@ pub struct Settings {
     /// What the main window was last set to.
     #[serde(default)]
     pub config: Config,
+    /// Display language; `None` follows Windows.
+    #[serde(default)]
+    pub language: Option<crate::i18n::Lang>,
     /// Licence key as pasted by the user (only used once a paid tier exists).
     #[serde(default)]
     pub license_key: String,
@@ -44,6 +47,7 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY,
             always_on_top: false,
             config: Config::default(),
+            language: None,
             license_key: String::new(),
         }
     }

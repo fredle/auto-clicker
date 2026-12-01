@@ -268,7 +268,7 @@ unsafe fn tray(hwnd: HWND, op: NOTIFY_ICON_MESSAGE, running: bool) {
     if let Some(icon) = unsafe { make_icon(running) } {
         nid.hIcon = icon;
     }
-    let tip = if running { "Auto Clicker - running" } else { "Auto Clicker - idle" };
+    let tip = if running { crate::i18n::t().tray_running } else { crate::i18n::t().tray_idle };
     for (i, c) in tip.encode_utf16().enumerate().take(127) {
         nid.szTip[i] = c;
     }
@@ -308,11 +308,15 @@ unsafe fn show_menu(hwnd: HWND) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let running = STATE.with(|s| s.borrow().running);
-        let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, w!("Show Auto Clicker"));
-        let toggle = if running { w!("Stop") } else { w!("Start") };
-        let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle);
+        let t = crate::i18n::t();
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+        let show = wide(t.tray_show);
+        let toggle = wide(if running { t.tray_stop } else { t.tray_start });
+        let quit = wide(t.tray_quit);
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, PCWSTR(show.as_ptr()));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit"));
+        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, PCWSTR(quit.as_ptr()));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(hwnd);

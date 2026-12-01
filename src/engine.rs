@@ -19,9 +19,9 @@ pub enum Button {
 impl Button {
     pub fn label(self) -> &'static str {
         match self {
-            Button::Left => "Left",
-            Button::Right => "Right",
-            Button::Middle => "Middle",
+            Button::Left => crate::i18n::t().left,
+            Button::Right => crate::i18n::t().right,
+            Button::Middle => crate::i18n::t().middle,
         }
     }
 }
@@ -104,16 +104,16 @@ pub fn validate(config: &Config, licensed: bool) -> Result<(), String> {
     match config.mode {
         Mode::Single => {
             if !config.click_enabled && !config.key_enabled {
-                return Err("Turn on clicking or a key press first.".into());
+                return Err(crate::i18n::t().need_action.into());
             }
         }
         Mode::Sequence => {
             if config.steps.is_empty() {
-                return Err("Add at least one step to the sequence.".into());
+                return Err(crate::i18n::t().need_step.into());
             }
             let max = crate::license::max_steps(licensed);
             if config.steps.len() > max {
-                return Err(format!("The free version allows up to {max} steps."));
+                return Err(crate::i18n::fill(crate::i18n::t().free_steps, &[("n", &max.to_string())]));
             }
         }
     }

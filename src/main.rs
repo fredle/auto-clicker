@@ -7,6 +7,7 @@
 
 mod app;
 mod feedback;
+mod i18n;
 mod control;
 mod engine;
 mod keys;
