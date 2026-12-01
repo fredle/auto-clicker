@@ -600,7 +600,7 @@ impl App {
                         ui.add_space(2.0);
                         ui.add(
                             egui::Label::new(egui::RichText::new(title).font(theme::title()).color(p.text))
-                                .truncate(),
+                                .wrap(),
                         );
                         ui.add(
                             egui::Label::new(egui::RichText::new(detail).font(theme::small()).color(detail_color))
@@ -1113,21 +1113,7 @@ impl App {
                     theme::rule(ui, p);
                 }
                 ui.horizontal(|ui| {
-                    let right_w = 196.0;
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width() - right_w, 40.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.add(egui::Label::new(theme::card_title(&prof.name, p)).truncate());
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(describe_setup(&prof.config)).font(theme::small()).color(p.muted),
-                                )
-                                .truncate(),
-                            );
-                        },
-                    );
+                    ui.set_min_height(40.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if theme::icon_button(ui, Icon::Close, p).on_hover_text(t.delete_profile).clicked() {
@@ -1149,6 +1135,18 @@ impl App {
                         if ui.add(theme::secondary_button(p, t.load)).clicked() {
                             load = Some(i);
                         }
+                        // The text takes whatever room the buttons leave, so it can never run under them.
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let desc = describe_setup(&prof.config);
+                            ui.add(egui::Label::new(theme::card_title(&prof.name, p)).truncate())
+                                .on_hover_text(&prof.name);
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&desc).font(theme::small()).color(p.muted))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&desc);
+                        });
                     });
                 });
                 if failed.contains(&(control::PROFILE_BASE + i as i32)) {
