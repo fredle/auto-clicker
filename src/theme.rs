@@ -670,8 +670,17 @@ pub fn keycap(ui: &mut egui::Ui, text: &str, capturing: bool, p: Palette) -> egu
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A text link in a given font, in the accent colour (src/rate.rs).
+pub fn link(ui: &mut egui::Ui, text: &str, font: FontId) -> egui::Response {
+    let p = palette(ui.ctx());
+    let response = ui.add(
+        egui::Label::new(egui::RichText::new(text).font(font).color(p.accent_text)).sense(Sense::click()),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A text link in the accent colour.
-pub fn link(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
+pub fn accent_link(ui: &mut egui::Ui, text: &str, p: Palette) -> egui::Response {
     let response = ui.add(
         egui::Label::new(egui::RichText::new(text).color(p.accent_text)).sense(Sense::click()),
     );

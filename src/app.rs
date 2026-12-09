@@ -21,6 +21,10 @@ const HEIGHT: f32 = 766.0;
 /// Scenes set up by `App::show_scene` for the Store screenshots.
 const SHOT_SCENES: usize = 4;
 /// Width of the main button.
+/// The app's Microsoft Store ID, for the "Rate it on the Store" line (src/rate.rs).
+const STORE_ID: &str = "XPFM52QL59M0LT";
+/// Clicks a user-stopped run needs to count as a good moment.
+const MEANINGFUL_CLICKS: u64 = 20;
 const PRIMARY_WIDTH: f32 = 160.0;
 
 /// The window's starting height: the designed height, or less on a screen
@@ -122,6 +126,10 @@ pub struct App {
     version: String,
     /// "What would make this better?" (src/feedback.rs).
     feedback: crate::feedback::Feedback,
+    /// The "Rate it on the Store" line (src/rate.rs).
+    rate: crate::rate::RatePrompt,
+    /// Whether the runner was running last frame, to spot a run ending.
+    was_running: bool,
     config: Config,
     profiles: Vec<Profile>,
     shared: Arc<Shared>,
@@ -195,6 +203,8 @@ impl App {
                 f.set_texts(lang.feedback_texts());
                 f
             },
+            rate: Default::default(),
+            was_running: false,
             key_input: settings.license_key.clone(),
             settings,
             config,
@@ -495,6 +505,35 @@ impl App {
                 self.shared.runner.start(self.config.clone());
             }
             Err(e) => self.message = Some(e),
+        }
+    }
+
+    /// Tells the Store-rating line when a run ends: well for a limit reached
+    /// or a meaningful run stopped by the user, badly after an error.
+    fn track_rate_moment(&mut self) {
+        if !self.live() {
+            return;
+        }
+        let running = self.shared.runner.is_running();
+        let ended = self.was_running && !running;
+        self.was_running = running;
+        if !ended {
+            return;
+        }
+        let stats = &self.shared.runner.stats;
+        let failed = self.shared.error.lock().unwrap().is_some();
+        let good = !failed
+            && match stats.reason() {
+                Reason::CountReached | Reason::TimeLimit => true,
+                Reason::Manual => stats.count() >= MEANINGFUL_CLICKS,
+                Reason::None => false,
+            };
+        if good {
+            if self.rate.good_moment(&mut self.settings.rate, &self.version, STORE_ID) {
+                self.save_settings();
+            }
+        } else if failed {
+            self.rate.bad_moment();
         }
     }
 
@@ -978,7 +1017,7 @@ impl App {
                     self.message = None;
                 }
                 if self.settings.hotkey != keys::DEFAULT_HOTKEY
-                    && theme::link(ui, &fill(t.reset_to, &[("key", &keys::DEFAULT_HOTKEY.label())]), p).clicked()
+                    && theme::accent_link(ui, &fill(t.reset_to, &[("key", &keys::DEFAULT_HOTKEY.label())]), p).clicked()
                 {
                     self.settings.hotkey = keys::DEFAULT_HOTKEY;
                     self.save_settings();
@@ -1063,7 +1102,7 @@ impl App {
                 }
             }
         });
-        if theme::link(ui, t.buy_unlock, p).clicked() {
+        if theme::accent_link(ui, t.buy_unlock, p).clicked() {
             let _ = std::process::Command::new("explorer").arg(license::BUY_URL).spawn();
         }
     }
@@ -1123,7 +1162,7 @@ impl App {
                         let response = match (capturing, prof.hotkey) {
                             (true, _) => theme::keycap(ui, t.press_keys, true, p),
                             (false, Some(h)) => theme::keycap(ui, &h.label(), false, p),
-                            (false, None) => theme::link(ui, t.set_hotkey, p),
+                            (false, None) => theme::accent_link(ui, t.set_hotkey, p),
                         };
                         if response
                             .on_hover_text(t.profile_hotkey_tip)
@@ -1187,6 +1226,10 @@ impl App {
                 .changed()
             {
                 self.settings.auto_update = auto_update;
+                self.save_settings();
+            }
+            let busy = self.shared.runner.is_running();
+            if self.rate.show(ui, &mut self.settings.rate, STORE_ID, Some(self.lang.code()), busy) {
                 self.save_settings();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1452,6 +1495,7 @@ impl eframe::App for App {
         self.sync(&ctx);
         self.poll_picker(&ctx);
         self.poll_capture(&ctx);
+        self.track_rate_moment();
         if self.shared.runner.is_running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }

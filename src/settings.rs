@@ -29,6 +29,9 @@ pub struct Settings {
     /// Licence key as pasted by the user (only used once a paid tier exists).
     #[serde(default)]
     pub license_key: String,
+    /// "Rate it on the Store" bookkeeping (src/rate.rs). Local only.
+    #[serde(default)]
+    pub rate: crate::rate::RateState,
 }
 
 fn default_true() -> bool {
@@ -49,6 +52,7 @@ impl Default for Settings {
             config: Config::default(),
             language: None,
             license_key: String::new(),
+            rate: Default::default(),
         }
     }
 }

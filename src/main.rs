@@ -13,6 +13,7 @@ mod engine;
 mod keys;
 mod license;
 mod profiles;
+mod rate;
 mod settings;
 mod shots;
 mod theme;
