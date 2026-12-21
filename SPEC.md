@@ -18,7 +18,7 @@ People playing idle and sandbox games, or repeating a click in a work tool, want
 - Clear note that it cannot click inside windows running as administrator
 - Free: everything above, with sequences of up to three steps and one saved profile. A one-off unlock (licence key, checked offline) removes both limits
 - Licence module modelled on C:/devel/code/mp3-converter/src/license.rs (read that file): an Ed25519-signed key checked offline, with its own key prefix ACK1. Leave BUY_URL empty in 1.0, so the limits are off and no Buy or licence UI shows until a licence server exists; embed a well-formed placeholder public key marked to be replaced
-- No ads, no review prompt, no network use beyond the update check; download under 15 MB
+- No ads, no network use beyond the update check; download under 15 MB
 
 ## Non-goals
 
