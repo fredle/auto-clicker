@@ -13,8 +13,8 @@ Add-Type -AssemblyName System.Drawing
 
 # The tile's gradient, top-left to bottom-right: the app's accent, lighter to
 # deeper. Keep them close in hue; the mark on top is white.
-$TileTop    = [System.Drawing.Color]::FromArgb(255, 249, 115, 22)
-$TileBottom = [System.Drawing.Color]::FromArgb(255, 194, 65, 12)
+$TileTop    = [System.Drawing.Color]::FromArgb(255, 243, 234, 216)
+$TileBottom = [System.Drawing.Color]::FromArgb(255, 243, 234, 216)
 
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
@@ -34,35 +34,33 @@ function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$
 #   $left, $top, $size   the square the mark must stay inside
 # This app's mark: a mouse pointer with a click ripple around its tip.
 function Draw-Mark($g, [single]$left, [single]$top, [single]$size) {
-    $white = [System.Drawing.Color]::White
-    $tipX = $left + $size * 0.40
-    $tipY = $top + $size * 0.30
-    $u = $size * 0.68
-
-    # The ripple: three quarters of a thick ring, open where the pointer sits.
-    $r = $size * 0.24
-    $pen = [System.Drawing.Pen]::new($white, [single]($size * 0.085))
-    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-    $g.DrawArc($pen, [single]($tipX - $r), [single]($tipY - $r), [single](2 * $r), [single](2 * $r), [single]115, [single]240)
+    $ink = [System.Drawing.Color]::FromArgb(255, 31, 41, 55)
+    $hot = [System.Drawing.Color]::FromArgb(255, 234, 88, 12)
+    $cream = [System.Drawing.Color]::FromArgb(255, 243, 234, 216)
+    # Target: a heavy ink ring with an orange bullseye dot.
+    $cx = $left + $size * 0.46; $cy = $top + $size * 0.46; $r = $size * 0.38
+    $pen = [System.Drawing.Pen]::new($ink, [single]($size * 0.13))
+    $g.DrawEllipse($pen, [single]($cx - $r), [single]($cy - $r), [single](2 * $r), [single](2 * $r))
     $pen.Dispose()
-
-    # The pointer, with a gap of tile colour around it so it reads apart
-    # from the ripple.
-    $shape = @(
-        @(0.00, 0.00), @(0.00, 0.86), @(0.22, 0.67), @(0.36, 0.98),
-        @(0.51, 0.92), @(0.37, 0.61), @(0.64, 0.61)
-    )
+    $d = $size * 0.11
+    $b = [System.Drawing.SolidBrush]::new($hot)
+    $g.FillEllipse($b, [single]($cx - $d), [single]($cy - $d), [single](2 * $d), [single](2 * $d))
+    $b.Dispose()
+    # Pointer: ink fill, cream halo, tip on the bullseye, falling to the lower right.
+    $u = $size * 0.62
+    $shape = @(@(0.00,0.00), @(0.00,0.86), @(0.22,0.67), @(0.36,0.98), @(0.51,0.92), @(0.37,0.61), @(0.64,0.61))
     $points = foreach ($pt in $shape) {
-        [System.Drawing.PointF]::new([single]($tipX + $pt[0] * $u), [single]($tipY + $pt[1] * $u))
+        [System.Drawing.PointF]::new([single]($cx + 0.02 * $size + $pt[0] * $u), [single]($cy + 0.02 * $size + $pt[1] * $u))
     }
     $path = [System.Drawing.Drawing2D.GraphicsPath]::new()
     $path.AddPolygon([System.Drawing.PointF[]]$points)
-    $brush = [System.Drawing.SolidBrush]::new($white)
-    $g.FillPath($brush, $path)
-    $outline = [System.Drawing.Pen]::new($white, [single]($size * 0.03))
-    $outline.LineJoin = 'Round'
-    $g.DrawPath($outline, $path)
-    $outline.Dispose(); $brush.Dispose(); $path.Dispose()
+    $halo = [System.Drawing.Pen]::new($cream, [single]($size * 0.11)); $halo.LineJoin = 'Round'
+    $g.DrawPath($halo, $path)
+    $fill = [System.Drawing.SolidBrush]::new($ink)
+    $g.FillPath($fill, $path)
+    $line = [System.Drawing.Pen]::new($ink, [single]($size * 0.03)); $line.LineJoin = 'Round'
+    $g.DrawPath($line, $path)
+    $halo.Dispose(); $fill.Dispose(); $line.Dispose(); $path.Dispose()
 }
 
 # ------------------------------------------------------- Factory plumbing
