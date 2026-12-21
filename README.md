@@ -1,6 +1,6 @@
 # Auto Clicker - Mouse & Key Presser
 
-Click or press keys automatically at any speed, at one spot or a sequence of them. A small, fast Windows app with no ads, no accounts and no review prompts.
+Click or press keys automatically at any speed, at one spot or a sequence of them. A small, fast Windows app with no ads and no accounts.
 
 ## What it does
 
