@@ -23,7 +23,7 @@ Everything above is free. A one-off unlock (an offline-checked licence key, no s
 ## Install
 
 - **Microsoft Store:** search for "Auto Clicker - Mouse & Key Presser".
-- **GitHub Releases:** download `Setup.exe` from the latest release of this repository. It installs per user, needs no admin rights, and updates itself from GitHub Releases (switch off with "Automatically update" at the bottom of the window).
+- **GitHub Releases:** download `Setup.exe` from the latest release of this repository. It installs per user, needs no admin rights, and updates itself from dl.highbough.org (switch off with "Automatically update" at the bottom of the window).
 
 The download is under 15 MB.
 
@@ -38,7 +38,7 @@ Delete the folder to reset everything.
 
 ## Privacy
 
-No telemetry, no accounts, no ads. The only network use is the update check against GitHub Releases (about once a day, unless you turn automatic updates off). Licence keys, once supported, are verified offline.
+No telemetry, no accounts, no ads. The only network use is the update check against dl.highbough.org (about once a day, unless you turn automatic updates off). Licence keys, once supported, are verified offline.
 
 ## Building
 
