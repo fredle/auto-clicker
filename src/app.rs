@@ -1103,7 +1103,7 @@ impl App {
             }
         });
         if theme::accent_link(ui, t.buy_unlock, p).clicked() {
-            let _ = std::process::Command::new("explorer").arg(license::BUY_URL).spawn();
+            crate::rate::open(license::BUY_URL);
         }
     }
 
