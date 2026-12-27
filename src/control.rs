@@ -26,7 +26,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn start_or_stop(&self) {
+    pub fn start_or_stop(&self, by_mouse: bool) {
         if self.runner.is_running() {
             self.runner.stop();
             return;
@@ -35,7 +35,11 @@ impl Shared {
         match crate::engine::validate(&config, self.licensed.load(Ordering::SeqCst)) {
             Ok(()) => {
                 *self.error.lock().unwrap() = None;
-                self.runner.start(config);
+                if by_mouse {
+                    self.runner.start_by_mouse(config);
+                } else {
+                    self.runner.start(config);
+                }
             }
             Err(e) => *self.error.lock().unwrap() = Some(e),
         }
@@ -43,7 +47,8 @@ impl Shared {
 
     pub fn handle(&self, event: Event) {
         match event {
-            Event::Hotkey(GLOBAL_ID) | Event::TrayToggle => self.start_or_stop(),
+            Event::Hotkey(GLOBAL_ID) => self.start_or_stop(false),
+            Event::TrayToggle => self.start_or_stop(true),
             Event::Hotkey(id) if id >= PROFILE_BASE => {
                 let profile = self.profiles.lock().unwrap().get((id - PROFILE_BASE) as usize).cloned();
                 if let Some(p) = profile {
@@ -53,7 +58,7 @@ impl Shared {
                     }
                     *self.config.lock().unwrap() = p.config;
                     self.external_change.store(true, Ordering::SeqCst);
-                    self.start_or_stop();
+                    self.start_or_stop(false);
                 }
             }
             Event::Hotkey(_) => {}
@@ -132,6 +137,21 @@ mod tests {
         s.handle(Event::TrayToggle);
         assert!(!s.runner.is_running());
         assert!(s.error.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn tray_start_counts_down_but_the_hotkey_does_not() {
+        let s = shared();
+        s.handle(Event::TrayToggle);
+        assert!(s.runner.is_running() && s.runner.stats.aiming());
+        // The hotkey cancels the countdown.
+        s.handle(Event::Hotkey(GLOBAL_ID));
+        s.runner.stop_and_wait();
+        assert_eq!(s.runner.stats.count(), 0);
+
+        s.handle(Event::Hotkey(GLOBAL_ID));
+        assert!(!s.runner.stats.aiming() && !s.runner.stats.waiting());
+        s.runner.stop_and_wait();
     }
 
     #[test]

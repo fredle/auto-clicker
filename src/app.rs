@@ -502,7 +502,7 @@ impl App {
             Ok(()) => {
                 self.message = None;
                 *self.shared.error.lock().unwrap() = None;
-                self.shared.runner.start(self.config.clone());
+                self.shared.runner.start_by_mouse(self.config.clone());
             }
             Err(e) => self.message = Some(e),
         }
@@ -607,6 +607,7 @@ impl App {
         let detail = match (view.phase, &problem) {
             (_, Some(e)) => e.clone(),
             (Phase::Ready, _) => fill(t.ready_detail, &[("timing", &describe_timing(cfg)), ("hk", hk)]),
+            (Phase::Waiting, _) if self.shared.runner.stats.aiming() => fill(t.move_pointer, &[("hk", hk)]),
             (Phase::Waiting, _) => fill(t.press_cancel, &[("hk", hk)]),
             (Phase::Running, _) => match describe_limit(cfg) {
                 Some(limit) => fill(t.limit_stop, &[("limit", limit.trim_end_matches('.')), ("hk", hk)]),

@@ -99,6 +99,17 @@ impl Default for Config {
     }
 }
 
+/// Shortest countdown before a run that the mouse started clicks at the
+/// cursor: time to move the pointer off the Start button or the tray menu.
+pub const AIM_DELAY_MS: u32 = 3000;
+
+impl Config {
+    /// Whether the first click goes wherever the pointer happens to be.
+    pub fn clicks_at_cursor(&self) -> bool {
+        self.mode == Mode::Single && self.click_enabled && !self.use_point
+    }
+}
+
 /// Why a config cannot start, or `Ok` if it can.
 pub fn validate(config: &Config, licensed: bool) -> Result<(), String> {
     match config.mode {
@@ -214,6 +225,7 @@ impl Reason {
 pub struct Stats {
     running: AtomicBool,
     waiting: AtomicBool,
+    aiming: AtomicBool,
     count: AtomicU64,
     reason: AtomicU8,
 }
@@ -225,6 +237,10 @@ impl Stats {
     /// Running but still inside the start delay.
     pub fn waiting(&self) -> bool {
         self.waiting.load(Ordering::SeqCst)
+    }
+    /// The start delay is there for the user to move the pointer.
+    pub fn aiming(&self) -> bool {
+        self.aiming.load(Ordering::SeqCst)
     }
     pub fn count(&self) -> u64 {
         self.count.load(Ordering::SeqCst)
@@ -437,10 +453,26 @@ impl Runner {
 
     /// Start a job unless one is already running.
     pub fn start(&self, config: Config) {
+        self.launch(config, false);
+    }
+
+    /// Start a job asked for with the mouse (window button or tray menu). The
+    /// pointer is then on that control, so a run that clicks at the cursor
+    /// waits at least `AIM_DELAY_MS`; its first click would press Stop.
+    pub fn start_by_mouse(&self, mut config: Config) {
+        let aiming = config.clicks_at_cursor();
+        if aiming {
+            config.start_delay_ms = config.start_delay_ms.max(AIM_DELAY_MS);
+        }
+        self.launch(config, aiming);
+    }
+
+    fn launch(&self, config: Config, aiming: bool) {
         let mut stop_slot = self.stop.lock().unwrap();
         if self.stats.running.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.stats.aiming.store(aiming, Ordering::SeqCst);
         let stop = Arc::new(AtomicBool::new(false));
         *stop_slot = stop.clone();
         self.stats.reason.store(0, Ordering::SeqCst);
@@ -636,6 +668,31 @@ mod tests {
         let (_, log, _) = run(&cfg);
         assert!(started.elapsed() >= Duration::from_millis(75));
         assert_eq!(log.len(), 1);
+    }
+
+    #[test]
+    fn mouse_start_at_the_cursor_does_not_click_on_the_button() {
+        let mock = Arc::new(Mock::default());
+        let runner = Runner::new(mock.clone(), Arc::new(|_| {}));
+        runner.start_by_mouse(Config::default());
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(runner.is_running() && runner.stats.waiting() && runner.stats.aiming());
+        assert!(mock.log().is_empty());
+        runner.stop_and_wait();
+        assert!(mock.log().is_empty());
+
+        // A fixed point or a key press alone cannot hit the button: no wait.
+        for cfg in [
+            Config { use_point: true, ..quick(1) },
+            Config { click_enabled: false, key_enabled: true, ..quick(1) },
+        ] {
+            runner.start_by_mouse(cfg);
+            while runner.is_running() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(!runner.stats.aiming());
+            assert_eq!(runner.stats.reason(), Reason::CountReached);
+        }
     }
 
     #[test]
